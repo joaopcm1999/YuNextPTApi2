@@ -4,7 +4,8 @@ import mysql from "mysql2/promise";
 const headers = {
   "Content-Type": "application/json; charset=utf-8",
   "Access-Control-Allow-Origin": "https://yunextpt.netlify.app",
-  "Access-Control-Allow-Methods": "GET, OPTIONS"
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type"
 };
 
 function reply(data, status = 200) {
@@ -17,11 +18,16 @@ function reply(data, status = 200) {
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers });
+      return new Response(null, {
+        status: 204,
+        headers
+      });
     }
 
     if (request.method !== "GET") {
-      return reply({ erro: "Método não permitido" }, 405);
+      return reply({
+        erro: "Método não permitido"
+      }, 405);
     }
 
     const url = new URL(request.url);
@@ -35,7 +41,9 @@ export default {
     }
 
     if (url.pathname !== "/player") {
-      return reply({ erro: "Rota não encontrada" }, 404);
+      return reply({
+        erro: "Rota não encontrada"
+      }, 404);
     }
 
     const nick = url.searchParams.get("nick");
@@ -56,17 +64,21 @@ export default {
         password: env.HYPERDRIVE.password,
         database: env.HYPERDRIVE.database,
         port: env.HYPERDRIVE.port,
-        disableEval: true
+        disableEval: true,
+        connectTimeout: 10000
       });
 
       const [rows] = await connection.execute(
-        "SELECT username FROM player_registry WHERE LOWER(username) = LOWER(?) LIMIT 1",
+        `SELECT username
+         FROM player_registry
+         WHERE LOWER(username) = LOWER(?)
+         LIMIT 1`,
         [nick]
       );
 
       return reply({
         encontrado: rows.length > 0,
-        nick: rows.length ? rows[0].username : nick,
+        nick: rows.length > 0 ? rows[0].username : nick,
         servidor: "YuNextPT"
       });
 
@@ -75,7 +87,10 @@ export default {
 
       return reply({
         erro: "Erro na consulta à base de dados",
-        codigo: error.code || "ERRO_DESCONHECIDO"
+        codigo: error.code || null,
+        mensagem: error.message || "Sem mensagem",
+        errno: error.errno || null,
+        sqlState: error.sqlState || null
       }, 500);
 
     } finally {
