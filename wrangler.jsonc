@@ -1,0 +1,14 @@
+{
+  "name": "yunextpt-apimit-db0d",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-29",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "2b11d05446af47aa8761153895923e58"
+    }
+  ]
+}
