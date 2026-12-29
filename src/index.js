@@ -25,9 +25,7 @@ export default {
     }
 
     if (request.method !== "GET") {
-      return reply({
-        erro: "Método não permitido"
-      }, 405);
+      return reply({ erro: "Método não permitido" }, 405);
     }
 
     const url = new URL(request.url);
@@ -41,9 +39,7 @@ export default {
     }
 
     if (url.pathname !== "/player") {
-      return reply({
-        erro: "Rota não encontrada"
-      }, 404);
+      return reply({ erro: "Rota não encontrada" }, 404);
     }
 
     const nick = url.searchParams.get("nick");
@@ -68,11 +64,10 @@ export default {
         connectTimeout: 10000
       });
 
-      const [rows] = await connection.execute(
-        `SELECT username
-         FROM player_registry
-         WHERE LOWER(username) = LOWER(?)
-         LIMIT 1`,
+      // query() utiliza o protocolo normal, sem COM_STMT_PREPARE.
+      // O nick já foi validado pela expressão regular acima.
+      const [rows] = await connection.query(
+        "SELECT username FROM player_registry WHERE LOWER(username) = LOWER(?) LIMIT 1",
         [nick]
       );
 
