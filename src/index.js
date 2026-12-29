@@ -41,7 +41,10 @@ export default {
     const nick = url.searchParams.get("nick");
 
     if (!nick || !/^[a-zA-Z0-9_]{3,16}$/.test(nick)) {
-      return reply({ encontrado: false, mensagem: "Nick inválido" }, 400);
+      return reply({
+        encontrado: false,
+        mensagem: "Nick inválido"
+      }, 400);
     }
 
     let connection;
@@ -68,8 +71,12 @@ export default {
       });
 
     } catch (error) {
-      console.error("Erro MySQL:", error.message);
-      return reply({ erro: "Erro na consulta à base de dados" }, 500);
+      console.error("Erro MySQL:", error);
+
+      return reply({
+        erro: "Erro na consulta à base de dados",
+        codigo: error.code || "ERRO_DESCONHECIDO"
+      }, 500);
 
     } finally {
       if (connection) {
