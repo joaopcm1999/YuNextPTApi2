@@ -4,33 +4,52 @@ import mysql from "mysql2/promise";
 const headers = {
   "Content-Type": "application/json; charset=utf-8",
   "Access-Control-Allow-Origin": "https://yunextpt.netlify.app",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type"
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
 
 function reply(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function validNick(nick) {
+  return typeof nick === "string" &&
+    /^[a-zA-Z0-9_]{3,16}$/.test(nick);
+}
+
+function validCode(code) {
+  return typeof code === "string" &&
+    /^YU[A-Z0-9]{10,18}$/.test(code);
+}
+
+function isAdmin(request, env) {
+  const token = request.headers.get("Authorization");
+  return Boolean(env.ADMIN_TOKEN) &&
+    token === `Bearer ${env.ADMIN_TOKEN}`;
+}
+
+async function connect(env) {
+  return mysql.createConnection({
+    host: env.HYPERDRIVE.host,
+    user: env.HYPERDRIVE.user,
+    password: env.HYPERDRIVE.password,
+    database: env.HYPERDRIVE.database,
+    port: env.HYPERDRIVE.port,
+    disableEval: true,
+    connectTimeout: 10000
   });
 }
 
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers
-      });
-    }
-
-    if (request.method !== "GET") {
-      return reply({ erro: "Método não permitido" }, 405);
+      return new Response(null, { status: 204, headers });
     }
 
     const url = new URL(request.url);
+    const path = url.pathname;
 
-    if (url.pathname === "/") {
+    if (path === "/") {
       return reply({
         status: "online",
         servidor: "YuNextPT",
@@ -38,60 +57,258 @@ export default {
       });
     }
 
-    if (url.pathname !== "/player") {
-      return reply({ erro: "Rota não encontrada" }, 404);
-    }
+    if (path === "/player") {
+      if (request.method !== "GET") {
+        return reply({ erro: "Método não permitido" }, 405);
+      }
 
-    const nick = url.searchParams.get("nick");
+      const nick = url.searchParams.get("nick");
 
-    if (!nick || !/^[a-zA-Z0-9_]{3,16}$/.test(nick)) {
-      return reply({
-        encontrado: false,
-        mensagem: "Nick inválido"
-      }, 400);
-    }
+      if (!validNick(nick)) {
+        return reply({
+          encontrado: false,
+          mensagem: "Nick inválido"
+        }, 400);
+      }
 
-    let connection;
+      let db;
 
-    try {
-      connection = await mysql.createConnection({
-        host: env.HYPERDRIVE.host,
-        user: env.HYPERDRIVE.user,
-        password: env.HYPERDRIVE.password,
-        database: env.HYPERDRIVE.database,
-        port: env.HYPERDRIVE.port,
-        disableEval: true,
-        connectTimeout: 10000
-      });
+      try {
+        db = await connect(env);
 
-      // query() utiliza o protocolo normal, sem COM_STMT_PREPARE.
-      // O nick já foi validado pela expressão regular acima.
-      const [rows] = await connection.query(
-        "SELECT username FROM player_registry WHERE LOWER(username) = LOWER(?) LIMIT 1",
-        [nick]
-      );
+        const [rows] = await db.query(
+          "SELECT username FROM player_registry WHERE LOWER(username) = LOWER(?) LIMIT 1",
+          [nick]
+        );
 
-      return reply({
-        encontrado: rows.length > 0,
-        nick: rows.length > 0 ? rows[0].username : nick,
-        servidor: "YuNextPT"
-      });
-
-    } catch (error) {
-      console.error("Erro MySQL:", error);
-
-      return reply({
-        erro: "Erro na consulta à base de dados",
-        codigo: error.code || null,
-        mensagem: error.message || "Sem mensagem",
-        errno: error.errno || null,
-        sqlState: error.sqlState || null
-      }, 500);
-
-    } finally {
-      if (connection) {
-        await connection.end().catch(() => {});
+        return reply({
+          encontrado: rows.length > 0,
+          nick: rows.length ? rows[0].username : nick,
+          servidor: "YuNextPT"
+        });
+      } catch (error) {
+        console.error("Erro na consulta de jogador:", error);
+        return reply({ erro: "Erro na consulta à base de dados" }, 500);
+      } finally {
+        if (db) await db.end().catch(() => {});
       }
     }
+
+    if (path === "/create-order") {
+      if (request.method !== "POST") {
+        return reply({ erro: "Método não permitido" }, 405);
+      }
+
+      let body;
+
+      try {
+        body = await request.json();
+      } catch {
+        return reply({ erro: "Pedido inválido" }, 400);
+      }
+
+      const nick = body.nick;
+
+      if (!validNick(nick)) {
+        return reply({ erro: "Nickname inválido" }, 400);
+      }
+
+      let db;
+
+      try {
+        db = await connect(env);
+
+        const [players] = await db.query(
+          "SELECT uuid, username FROM player_registry WHERE LOWER(username) = LOWER(?) LIMIT 1",
+          [nick]
+        );
+
+        if (!players.length) {
+          return reply({
+            sucesso: false,
+            mensagem: "Jogador não encontrado no YuNextPT."
+          }, 404);
+        }
+
+        const player = players[0];
+        const orderCode =
+          "YU" + Date.now().toString() +
+          Math.floor(1000 + Math.random() * 9000).toString();
+
+        const price = 6.00;
+        const product = "VIP";
+
+        await db.query(
+          `INSERT INTO vip_orders
+          (order_code, player_uuid, player_name, product, price, status)
+          VALUES (?, ?, ?, ?, ?, 'PENDENTE')`,
+          [
+            orderCode,
+            player.uuid,
+            player.username,
+            product,
+            price
+          ]
+        );
+
+        return reply({
+          sucesso: true,
+          mensagem: "Pedido criado com sucesso.",
+          pedido: {
+            codigo: orderCode,
+            jogador: player.username,
+            produto: product,
+            preco: price,
+            estado: "PENDENTE"
+          }
+        }, 201);
+
+      } catch (error) {
+        console.error("Erro ao criar pedido:", error);
+        return reply({ erro: "Não foi possível criar o pedido." }, 500);
+      } finally {
+        if (db) await db.end().catch(() => {});
+      }
+    }
+
+    if (path === "/order") {
+      if (request.method !== "GET") {
+        return reply({ erro: "Método não permitido" }, 405);
+      }
+
+      const code = url.searchParams.get("code");
+
+      if (!validCode(code)) {
+        return reply({ erro: "Código de pedido inválido" }, 400);
+      }
+
+      let db;
+
+      try {
+        db = await connect(env);
+
+        const [rows] = await db.query(
+          `SELECT order_code, player_name, product, price, status,
+          created_at, updated_at
+          FROM vip_orders
+          WHERE order_code = ?
+          LIMIT 1`,
+          [code]
+        );
+
+        if (!rows.length) {
+          return reply({
+            encontrado: false,
+            mensagem: "Pedido não encontrado."
+          }, 404);
+        }
+
+        return reply({
+          encontrado: true,
+          pedido: rows[0]
+        });
+
+      } catch (error) {
+        console.error("Erro ao consultar pedido:", error);
+        return reply({ erro: "Erro ao consultar pedido." }, 500);
+      } finally {
+        if (db) await db.end().catch(() => {});
+      }
+    }
+
+    if (path === "/admin/orders") {
+      if (request.method !== "GET") {
+        return reply({ erro: "Método não permitido" }, 405);
+      }
+
+      if (!isAdmin(request, env)) {
+        return reply({ erro: "Acesso não autorizado" }, 401);
+      }
+
+      let db;
+
+      try {
+        db = await connect(env);
+
+        const [rows] = await db.query(
+          `SELECT order_code, player_name, product, price, status,
+          created_at, updated_at
+          FROM vip_orders
+          ORDER BY created_at DESC
+          LIMIT 100`
+        );
+
+        return reply({ sucesso: true, pedidos: rows });
+
+      } catch (error) {
+        console.error("Erro no painel administrativo:", error);
+        return reply({ erro: "Não foi possível consultar os pedidos." }, 500);
+      } finally {
+        if (db) await db.end().catch(() => {});
+      }
+    }
+
+    if (path === "/admin/order") {
+      if (request.method !== "PATCH") {
+        return reply({ erro: "Método não permitido" }, 405);
+      }
+
+      if (!isAdmin(request, env)) {
+        return reply({ erro: "Acesso não autorizado" }, 401);
+      }
+
+      let body;
+
+      try {
+        body = await request.json();
+      } catch {
+        return reply({ erro: "Pedido inválido" }, 400);
+      }
+
+      const allowedStatuses = [
+        "PENDENTE",
+        "EM_ANALISE",
+        "APROVADO",
+        "CONCLUIDO",
+        "CANCELADO"
+      ];
+
+      if (
+        !validCode(body.codigo) ||
+        !allowedStatuses.includes(body.estado)
+      ) {
+        return reply({ erro: "Código ou estado inválido" }, 400);
+      }
+
+      let db;
+
+      try {
+        db = await connect(env);
+
+        const [result] = await db.query(
+          "UPDATE vip_orders SET status = ? WHERE order_code = ?",
+          [body.estado, body.codigo]
+        );
+
+        if (!result.affectedRows) {
+          return reply({ erro: "Pedido não encontrado." }, 404);
+        }
+
+        return reply({
+          sucesso: true,
+          mensagem: "Estado do pedido atualizado.",
+          codigo: body.codigo,
+          estado: body.estado
+        });
+
+      } catch (error) {
+        console.error("Erro ao atualizar pedido:", error);
+        return reply({ erro: "Não foi possível atualizar o pedido." }, 500);
+      } finally {
+        if (db) await db.end().catch(() => {});
+      }
+    }
+
+    return reply({ erro: "Rota não encontrada" }, 404);
   }
 };
