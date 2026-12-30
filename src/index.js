@@ -32,18 +32,15 @@ function validCode(code) {
 
 function isAdmin(request, env) {
   const token = request.headers.get("Authorization");
-
   return Boolean(env.ADMIN_TOKEN) &&
     token === `Bearer ${env.ADMIN_TOKEN}`;
 }
 
 function generateOrderCode() {
-  const random = crypto.randomUUID()
+  return "YU" + crypto.randomUUID()
     .replace(/-/g, "")
     .slice(0, 12)
     .toUpperCase();
-
-  return "YU" + random;
 }
 
 async function verifyTurnstile(token, request, env) {
@@ -51,21 +48,15 @@ async function verifyTurnstile(token, request, env) {
     typeof token !== "string" ||
     !token ||
     !env.TURNSTILE_SECRET
-  ) {
-    return false;
-  }
+  ) return false;
 
   try {
     const form = new FormData();
-
     form.append("secret", env.TURNSTILE_SECRET);
     form.append("response", token);
 
     const ip = request.headers.get("CF-Connecting-IP");
-
-    if (ip) {
-      form.append("remoteip", ip);
-    }
+    if (ip) form.append("remoteip", ip);
 
     const response = await fetch(
       "https://challenges.cloudflare.com/turnstile/v0/siteverify",
@@ -88,7 +79,6 @@ async function verifyTurnstile(token, request, env) {
   }
 }
 
-// Ligação MySQL através do Cloudflare Hyperdrive
 async function connect(env) {
   if (!env.HYPERDRIVE) {
     throw new Error("HYPERDRIVE_NOT_CONFIGURED");
@@ -125,6 +115,24 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // TESTE DE VERSÃO PUBLICADA
+    if (path === "/version") {
+      return reply({
+        versao: "YUNEXTPТ-2026-12-30-01",
+        worker: "yunextpt-apimit-db0d",
+        rotas: [
+          "/",
+          "/version",
+          "/db-status",
+          "/player",
+          "/create-order",
+          "/order",
+          "/admin/orders",
+          "/admin/order"
+        ]
+      });
+    }
+
     // ESTADO DA API
     if (path === "/") {
       return reply({
@@ -139,16 +147,13 @@ export default {
     // DIAGNÓSTICO MYSQL
     if (path === "/db-status") {
       if (request.method !== "GET") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       let db;
 
       try {
         db = await connect(env);
-
         await db.query("SELECT 1 AS connection_test");
 
         return reply({
@@ -176,9 +181,7 @@ export default {
     // PESQUISAR JOGADOR
     if (path === "/player") {
       if (request.method !== "GET") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       const nick = url.searchParams.get("nick");
@@ -222,28 +225,22 @@ export default {
       }
     }
 
-    // CRIAR ENCOMENDA VIP
+    // CRIAR ENCOMENDA DE TESTE
     if (path === "/create-order") {
       if (request.method !== "POST") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       const body = await readJson(request);
 
       if (!body) {
-        return reply({
-          erro: "Pedido inválido."
-        }, 400);
+        return reply({ erro: "Pedido inválido." }, 400);
       }
 
       const nick = body.nick;
 
       if (!validNick(nick)) {
-        return reply({
-          erro: "Nickname inválido."
-        }, 400);
+        return reply({ erro: "Nickname inválido." }, 400);
       }
 
       const verified = await verifyTurnstile(
@@ -306,7 +303,7 @@ export default {
 
         return reply({
           sucesso: true,
-          mensagem: "Encomenda criada.",
+          mensagem: "Encomenda de teste criada.",
           modo: "TESTES",
           pedido: {
             codigo: orderCode,
@@ -334,17 +331,13 @@ export default {
     // CONSULTAR ENCOMENDA
     if (path === "/order") {
       if (request.method !== "GET") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       const code = url.searchParams.get("code");
 
       if (!validCode(code)) {
-        return reply({
-          erro: "Código inválido."
-        }, 400);
+        return reply({ erro: "Código inválido." }, 400);
       }
 
       let db;
@@ -395,18 +388,14 @@ export default {
       }
     }
 
-    // LISTAR ENCOMENDAS ADMIN
+    // LISTAR ENCOMENDAS
     if (path === "/admin/orders") {
       if (request.method !== "GET") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       if (!isAdmin(request, env)) {
-        return reply({
-          erro: "Acesso não autorizado."
-        }, 401);
+        return reply({ erro: "Acesso não autorizado." }, 401);
       }
 
       let db;
@@ -452,23 +441,17 @@ export default {
     // ATUALIZAR ESTADO ADMINISTRATIVO
     if (path === "/admin/order") {
       if (request.method !== "PATCH") {
-        return reply({
-          erro: "Método não permitido"
-        }, 405);
+        return reply({ erro: "Método não permitido" }, 405);
       }
 
       if (!isAdmin(request, env)) {
-        return reply({
-          erro: "Acesso não autorizado."
-        }, 401);
+        return reply({ erro: "Acesso não autorizado." }, 401);
       }
 
       const body = await readJson(request);
 
       if (!body) {
-        return reply({
-          erro: "Pedido inválido."
-        }, 400);
+        return reply({ erro: "Pedido inválido." }, 400);
       }
 
       const allowedStatuses = [
@@ -496,10 +479,7 @@ export default {
           `UPDATE vip_orders
            SET status = ?
            WHERE order_code = ?`,
-          [
-            body.estado,
-            body.codigo
-          ]
+          [body.estado, body.codigo]
         );
 
         if (!result.affectedRows) {
