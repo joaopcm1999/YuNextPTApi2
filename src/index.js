@@ -1,4 +1,3 @@
-
 import { createConnection } from "mysql2/promise";
 
 const headers = {
@@ -10,8 +9,10 @@ const headers = {
 
 const SERVER_NAME = "YuNextPT";
 const API_NAME = "yunextpt-api";
+const WORKER_NAME = "yunextptapi2";
 const PRODUCT = "VIP";
 const PRICE = 6.00;
+const VERSION = "YUNEXTPТ-2026-12-30-03";
 
 function reply(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -32,6 +33,7 @@ function validCode(code) {
 
 function isAdmin(request, env) {
   const token = request.headers.get("Authorization");
+
   return Boolean(env.ADMIN_TOKEN) &&
     token === `Bearer ${env.ADMIN_TOKEN}`;
 }
@@ -48,15 +50,21 @@ async function verifyTurnstile(token, request, env) {
     typeof token !== "string" ||
     !token ||
     !env.TURNSTILE_SECRET
-  ) return false;
+  ) {
+    return false;
+  }
 
   try {
     const form = new FormData();
+
     form.append("secret", env.TURNSTILE_SECRET);
     form.append("response", token);
 
     const ip = request.headers.get("CF-Connecting-IP");
-    if (ip) form.append("remoteip", ip);
+
+    if (ip) {
+      form.append("remoteip", ip);
+    }
 
     const response = await fetch(
       "https://challenges.cloudflare.com/turnstile/v0/siteverify",
@@ -103,6 +111,14 @@ async function readJson(request) {
   }
 }
 
+function databaseError(error) {
+  return {
+    codigo: error.code || "UNKNOWN_ERROR",
+    mensagem: error.sqlMessage || error.message || "Sem detalhes",
+    estadoSQL: error.sqlState || null
+  };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -113,15 +129,13 @@ export default {
     }
 
     const url = new URL(request.url);
-
-    // NORMALIZAR CAMINHOS
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     // VERSÃO PUBLICADA
     if (path === "/version") {
       return reply({
-        versao: "YUNEXTPТ-2026-12-30-02",
-        worker: "yunextpt-apimit-db0d",
+        versao: VERSION,
+        worker: WORKER_NAME,
         caminho: path,
         rotas: [
           "/",
@@ -142,6 +156,7 @@ export default {
         status: "online",
         servidor: SERVER_NAME,
         api: API_NAME,
+        worker: WORKER_NAME,
         modo: "TESTES",
         pagamentosReais: false
       });
@@ -157,13 +172,18 @@ export default {
 
       try {
         db = await connect(env);
-        await db.query("SELECT 1 AS connection_test");
+
+        const [rows] = await db.query(
+          "SELECT 1 AS connection_test"
+        );
 
         return reply({
           sucesso: true,
           database: "connected",
           hyperdrive: "connected",
-          servidor: SERVER_NAME
+          testeSQL: rows[0].connection_test,
+          servidor: SERVER_NAME,
+          worker: WORKER_NAME
         });
 
       } catch (error) {
@@ -172,8 +192,7 @@ export default {
         return reply({
           sucesso: false,
           database: "error",
-          codigo: error.code || "UNKNOWN_ERROR",
-          mensagem: "Não foi possível estabelecer a ligação MySQL."
+          ...databaseError(error)
         }, 503);
 
       } finally {
@@ -201,7 +220,7 @@ export default {
       try {
         db = await connect(env);
 
-        const [rows] = await db.execute(
+        const [rows] = await db.query(
           `SELECT username
            FROM player_registry
            WHERE LOWER(username) = LOWER(?)
@@ -212,7 +231,8 @@ export default {
         return reply({
           encontrado: rows.length > 0,
           nick: rows.length ? rows[0].username : nick,
-          servidor: SERVER_NAME
+          servidor: SERVER_NAME,
+          worker: WORKER_NAME
         });
 
       } catch (error) {
@@ -220,7 +240,7 @@ export default {
 
         return reply({
           erro: "Erro na consulta à base de dados.",
-          codigo: error.code || "UNKNOWN_ERROR"
+          ...databaseError(error)
         }, 500);
 
       } finally {
@@ -264,7 +284,7 @@ export default {
       try {
         db = await connect(env);
 
-        const [players] = await db.execute(
+        const [players] = await db.query(
           `SELECT uuid, username
            FROM player_registry
            WHERE LOWER(username) = LOWER(?)
@@ -282,7 +302,7 @@ export default {
         const player = players[0];
         const orderCode = generateOrderCode();
 
-        await db.execute(
+        await db.query(
           `INSERT INTO vip_orders
            (
              order_code,
@@ -323,7 +343,7 @@ export default {
 
         return reply({
           erro: "Não foi possível criar a encomenda.",
-          codigo: error.code || "UNKNOWN_ERROR"
+          ...databaseError(error)
         }, 500);
 
       } finally {
@@ -348,7 +368,7 @@ export default {
       try {
         db = await connect(env);
 
-        const [rows] = await db.execute(
+        const [rows] = await db.query(
           `SELECT
              order_code,
              player_name,
@@ -383,7 +403,7 @@ export default {
 
         return reply({
           erro: "Erro ao consultar encomenda.",
-          codigo: error.code || "UNKNOWN_ERROR"
+          ...databaseError(error)
         }, 500);
 
       } finally {
@@ -406,7 +426,7 @@ export default {
       try {
         db = await connect(env);
 
-        const [rows] = await db.execute(
+        const [rows] = await db.query(
           `SELECT
              order_code,
              player_name,
@@ -433,7 +453,7 @@ export default {
 
         return reply({
           erro: "Não foi possível consultar as encomendas.",
-          codigo: error.code || "UNKNOWN_ERROR"
+          ...databaseError(error)
         }, 500);
 
       } finally {
@@ -478,7 +498,7 @@ export default {
       try {
         db = await connect(env);
 
-        const [result] = await db.execute(
+        const [result] = await db.query(
           `UPDATE vip_orders
            SET status = ?
            WHERE order_code = ?`,
@@ -504,7 +524,7 @@ export default {
 
         return reply({
           erro: "Não foi possível atualizar a encomenda.",
-          codigo: error.code || "UNKNOWN_ERROR"
+          ...databaseError(error)
         }, 500);
 
       } finally {
@@ -512,13 +532,13 @@ export default {
       }
     }
 
-    // DIAGNÓSTICO DE ROTAS NÃO ENCONTRADAS
+    // ROTA NÃO ENCONTRADA
     return reply({
       erro: "Rota não encontrada.",
       caminhoRecebido: url.pathname,
       caminhoNormalizado: path,
       metodo: request.method,
-      worker: "yunextpt-apimit-db0d"
+      worker: WORKER_NAME
     }, 404);
   }
 };
