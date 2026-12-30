@@ -1,4 +1,3 @@
-
 import mysql from "mysql2/promise";
 
 const headers = {
@@ -28,6 +27,49 @@ function isAdmin(request, env) {
     token === `Bearer ${env.ADMIN_TOKEN}`;
 }
 
+// Verificação de segurança Cloudflare Turnstile
+async function verifyTurnstile(token, request, env) {
+  if (
+    typeof token !== "string" ||
+    !token ||
+    !env.TURNSTILE_SECRET
+  ) {
+    return false;
+  }
+
+  try {
+    const form = new FormData();
+
+    form.append("secret", env.TURNSTILE_SECRET);
+    form.append("response", token);
+
+    const ip = request.headers.get("CF-Connecting-IP");
+
+    if (ip) {
+      form.append("remoteip", ip);
+    }
+
+    const response = await fetch(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      {
+        method: "POST",
+        body: form
+      }
+    );
+
+    if (!response.ok) return false;
+
+    const result = await response.json();
+
+    return result.success === true &&
+      result.hostname === "yunextpt.netlify.app";
+
+  } catch (error) {
+    console.error("Erro na verificação Turnstile:", error);
+    return false;
+  }
+}
+
 async function connect(env) {
   return mysql.createConnection({
     host: env.HYPERDRIVE.host,
@@ -43,7 +85,10 @@ async function connect(env) {
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers });
+      return new Response(null, {
+        status: 204,
+        headers
+      });
     }
 
     const url = new URL(request.url);
@@ -57,6 +102,7 @@ export default {
       });
     }
 
+    // Pesquisar jogador
     if (path === "/player") {
       if (request.method !== "GET") {
         return reply({ erro: "Método não permitido" }, 405);
@@ -86,14 +132,20 @@ export default {
           nick: rows.length ? rows[0].username : nick,
           servidor: "YuNextPT"
         });
+
       } catch (error) {
         console.error("Erro na consulta de jogador:", error);
-        return reply({ erro: "Erro na consulta à base de dados" }, 500);
+
+        return reply({
+          erro: "Erro na consulta à base de dados"
+        }, 500);
+
       } finally {
         if (db) await db.end().catch(() => {});
       }
     }
 
+    // Criar pedido VIP
     if (path === "/create-order") {
       if (request.method !== "POST") {
         return reply({ erro: "Método não permitido" }, 405);
@@ -108,9 +160,26 @@ export default {
       }
 
       const nick = body.nick;
+      const turnstileToken = body.turnstileToken;
 
       if (!validNick(nick)) {
-        return reply({ erro: "Nickname inválido" }, 400);
+        return reply({
+          erro: "Nickname inválido"
+        }, 400);
+      }
+
+      // Validar Turnstile antes de aceder à base de dados
+      const verified = await verifyTurnstile(
+        turnstileToken,
+        request,
+        env
+      );
+
+      if (!verified) {
+        return reply({
+          sucesso: false,
+          erro: "Verificação de segurança inválida. Tenta novamente."
+        }, 403);
       }
 
       let db;
@@ -131,6 +200,7 @@ export default {
         }
 
         const player = players[0];
+
         const orderCode =
           "YU" + Date.now().toString() +
           Math.floor(1000 + Math.random() * 9000).toString();
@@ -165,12 +235,17 @@ export default {
 
       } catch (error) {
         console.error("Erro ao criar pedido:", error);
-        return reply({ erro: "Não foi possível criar o pedido." }, 500);
+
+        return reply({
+          erro: "Não foi possível criar o pedido."
+        }, 500);
+
       } finally {
         if (db) await db.end().catch(() => {});
       }
     }
 
+    // Consultar pedido
     if (path === "/order") {
       if (request.method !== "GET") {
         return reply({ erro: "Método não permitido" }, 405);
@@ -179,7 +254,9 @@ export default {
       const code = url.searchParams.get("code");
 
       if (!validCode(code)) {
-        return reply({ erro: "Código de pedido inválido" }, 400);
+        return reply({
+          erro: "Código de pedido inválido"
+        }, 400);
       }
 
       let db;
@@ -210,19 +287,26 @@ export default {
 
       } catch (error) {
         console.error("Erro ao consultar pedido:", error);
-        return reply({ erro: "Erro ao consultar pedido." }, 500);
+
+        return reply({
+          erro: "Erro ao consultar pedido."
+        }, 500);
+
       } finally {
         if (db) await db.end().catch(() => {});
       }
     }
 
+    // Listar pedidos no painel administrativo
     if (path === "/admin/orders") {
       if (request.method !== "GET") {
         return reply({ erro: "Método não permitido" }, 405);
       }
 
       if (!isAdmin(request, env)) {
-        return reply({ erro: "Acesso não autorizado" }, 401);
+        return reply({
+          erro: "Acesso não autorizado"
+        }, 401);
       }
 
       let db;
@@ -238,23 +322,33 @@ export default {
           LIMIT 100`
         );
 
-        return reply({ sucesso: true, pedidos: rows });
+        return reply({
+          sucesso: true,
+          pedidos: rows
+        });
 
       } catch (error) {
         console.error("Erro no painel administrativo:", error);
-        return reply({ erro: "Não foi possível consultar os pedidos." }, 500);
+
+        return reply({
+          erro: "Não foi possível consultar os pedidos."
+        }, 500);
+
       } finally {
         if (db) await db.end().catch(() => {});
       }
     }
 
+    // Atualizar estado de um pedido
     if (path === "/admin/order") {
       if (request.method !== "PATCH") {
         return reply({ erro: "Método não permitido" }, 405);
       }
 
       if (!isAdmin(request, env)) {
-        return reply({ erro: "Acesso não autorizado" }, 401);
+        return reply({
+          erro: "Acesso não autorizado"
+        }, 401);
       }
 
       let body;
@@ -277,7 +371,9 @@ export default {
         !validCode(body.codigo) ||
         !allowedStatuses.includes(body.estado)
       ) {
-        return reply({ erro: "Código ou estado inválido" }, 400);
+        return reply({
+          erro: "Código ou estado inválido"
+        }, 400);
       }
 
       let db;
@@ -291,7 +387,9 @@ export default {
         );
 
         if (!result.affectedRows) {
-          return reply({ erro: "Pedido não encontrado." }, 404);
+          return reply({
+            erro: "Pedido não encontrado."
+          }, 404);
         }
 
         return reply({
@@ -303,12 +401,18 @@ export default {
 
       } catch (error) {
         console.error("Erro ao atualizar pedido:", error);
-        return reply({ erro: "Não foi possível atualizar o pedido." }, 500);
+
+        return reply({
+          erro: "Não foi possível atualizar o pedido."
+        }, 500);
+
       } finally {
         if (db) await db.end().catch(() => {});
       }
     }
 
-    return reply({ erro: "Rota não encontrada" }, 404);
+    return reply({
+      erro: "Rota não encontrada"
+    }, 404);
   }
 };
