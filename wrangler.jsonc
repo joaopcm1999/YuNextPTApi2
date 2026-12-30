@@ -1,5 +1,6 @@
+
 {
-  "name": "yunextpt-apimit-db0d",
+  "name": "yunextptapi2",
   "main": "src/index.js",
   "compatibility_date": "2026-12-29",
   "compatibility_flags": [
