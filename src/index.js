@@ -13,7 +13,7 @@ const API_NAME = "yunextpt-api";
 const WORKER_NAME = "yunextptapi2";
 const PRODUCT = "VIP";
 const PRICE = 6.00;
-const VERSION = "YUNEXTPТ-2026-12-30-03";
+const VERSION = "YUNEXTPТ-2026-12-30-04";
 
 function reply(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -46,14 +46,14 @@ function generateOrderCode() {
     .toUpperCase();
 }
 
-// VERIFICAR TURNSTILE COM DIAGNÓSTICO
+// VERIFICAÇÃO TURNSTILE COM DIAGNÓSTICO
 async function verifyTurnstile(token, request, env) {
   if (
     typeof token !== "string" ||
     !token ||
     !env.TURNSTILE_SECRET
   ) {
-    console.error("Turnstile: token ou Secret em falta.");
+    console.error("Turnstile: token ou configuração em falta.");
     return false;
   }
 
@@ -77,12 +77,22 @@ async function verifyTurnstile(token, request, env) {
       }
     );
 
+    const responseText = await response.text();
+
     if (!response.ok) {
       console.error("Turnstile HTTP:", response.status);
+      console.error("Turnstile resposta:", responseText);
       return false;
     }
 
-    const result = await response.json();
+    let result;
+
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      console.error("Turnstile: resposta JSON inválida.");
+      return false;
+    }
 
     console.log("Turnstile diagnóstico:", {
       success: result.success,
