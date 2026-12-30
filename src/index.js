@@ -1,5 +1,5 @@
 
-import mysql from "mysql2/promise";
+import { createConnection } from "mysql2/promise";
 
 const headers = {
   "Content-Type": "application/json; charset=utf-8",
@@ -88,12 +88,13 @@ async function verifyTurnstile(token, request, env) {
   }
 }
 
+// Ligação MySQL através do Cloudflare Hyperdrive
 async function connect(env) {
   if (!env.HYPERDRIVE) {
-    throw new Error("Hyperdrive não configurado.");
+    throw new Error("HYPERDRIVE_NOT_CONFIGURED");
   }
 
-  return mysql.createConnection({
+  return createConnection({
     host: env.HYPERDRIVE.host,
     user: env.HYPERDRIVE.user,
     password: env.HYPERDRIVE.password,
@@ -124,6 +125,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // ESTADO DA API
     if (path === "/") {
       return reply({
         status: "online",
@@ -134,10 +136,49 @@ export default {
       });
     }
 
-    // CONSULTAR JOGADOR
+    // DIAGNÓSTICO MYSQL
+    if (path === "/db-status") {
+      if (request.method !== "GET") {
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
+      }
+
+      let db;
+
+      try {
+        db = await connect(env);
+
+        await db.query("SELECT 1 AS connection_test");
+
+        return reply({
+          sucesso: true,
+          database: "connected",
+          hyperdrive: "connected",
+          servidor: SERVER_NAME
+        });
+
+      } catch (error) {
+        console.error("Erro DB STATUS:", error);
+
+        return reply({
+          sucesso: false,
+          database: "error",
+          codigo: error.code || "UNKNOWN_ERROR",
+          mensagem: "Não foi possível estabelecer a ligação MySQL."
+        }, 503);
+
+      } finally {
+        if (db) await db.end().catch(() => {});
+      }
+    }
+
+    // PESQUISAR JOGADOR
     if (path === "/player") {
       if (request.method !== "GET") {
-        return reply({ erro: "Método não permitido" }, 405);
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
       }
 
       const nick = url.searchParams.get("nick");
@@ -172,7 +213,8 @@ export default {
         console.error("Erro player:", error);
 
         return reply({
-          erro: "Erro na consulta à base de dados."
+          erro: "Erro na consulta à base de dados.",
+          codigo: error.code || "UNKNOWN_ERROR"
         }, 500);
 
       } finally {
@@ -183,13 +225,17 @@ export default {
     // CRIAR ENCOMENDA VIP
     if (path === "/create-order") {
       if (request.method !== "POST") {
-        return reply({ erro: "Método não permitido" }, 405);
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
       }
 
       const body = await readJson(request);
 
       if (!body) {
-        return reply({ erro: "Pedido inválido." }, 400);
+        return reply({
+          erro: "Pedido inválido."
+        }, 400);
       }
 
       const nick = body.nick;
@@ -276,7 +322,8 @@ export default {
         console.error("Erro create-order:", error);
 
         return reply({
-          erro: "Não foi possível criar a encomenda."
+          erro: "Não foi possível criar a encomenda.",
+          codigo: error.code || "UNKNOWN_ERROR"
         }, 500);
 
       } finally {
@@ -287,7 +334,9 @@ export default {
     // CONSULTAR ENCOMENDA
     if (path === "/order") {
       if (request.method !== "GET") {
-        return reply({ erro: "Método não permitido" }, 405);
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
       }
 
       const code = url.searchParams.get("code");
@@ -337,7 +386,8 @@ export default {
         console.error("Erro order:", error);
 
         return reply({
-          erro: "Erro ao consultar encomenda."
+          erro: "Erro ao consultar encomenda.",
+          codigo: error.code || "UNKNOWN_ERROR"
         }, 500);
 
       } finally {
@@ -345,10 +395,12 @@ export default {
       }
     }
 
-    // LISTAR ENCOMENDAS
+    // LISTAR ENCOMENDAS ADMIN
     if (path === "/admin/orders") {
       if (request.method !== "GET") {
-        return reply({ erro: "Método não permitido" }, 405);
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
       }
 
       if (!isAdmin(request, env)) {
@@ -388,7 +440,8 @@ export default {
         console.error("Erro admin/orders:", error);
 
         return reply({
-          erro: "Não foi possível consultar as encomendas."
+          erro: "Não foi possível consultar as encomendas.",
+          codigo: error.code || "UNKNOWN_ERROR"
         }, 500);
 
       } finally {
@@ -399,7 +452,9 @@ export default {
     // ATUALIZAR ESTADO ADMINISTRATIVO
     if (path === "/admin/order") {
       if (request.method !== "PATCH") {
-        return reply({ erro: "Método não permitido" }, 405);
+        return reply({
+          erro: "Método não permitido"
+        }, 405);
       }
 
       if (!isAdmin(request, env)) {
@@ -411,14 +466,14 @@ export default {
       const body = await readJson(request);
 
       if (!body) {
-        return reply({ erro: "Pedido inválido." }, 400);
+        return reply({
+          erro: "Pedido inválido."
+        }, 400);
       }
 
       const allowedStatuses = [
         "PENDENTE",
         "EM_ANALISE",
-        "APROVADO",
-        "CONCLUIDO",
         "CANCELADO"
       ];
 
@@ -427,21 +482,9 @@ export default {
         !allowedStatuses.includes(body.estado)
       ) {
         return reply({
-          erro: "Código ou estado inválido."
+          erro: "Código ou estado inválido.",
+          nota: "A aprovação de pagamentos está desativada no modo de testes."
         }, 400);
-      }
-
-      // No modo de testes, a atualização administrativa
-      // nunca confirma pagamentos nem concede VIP.
-      if (
-        body.estado === "APROVADO" ||
-        body.estado === "CONCLUIDO"
-      ) {
-        return reply({
-          sucesso: false,
-          erro: "A aprovação de pagamentos está desativada no modo de testes.",
-          modo: "TESTES"
-        }, 403);
       }
 
       let db;
@@ -477,7 +520,8 @@ export default {
         console.error("Erro admin/order:", error);
 
         return reply({
-          erro: "Não foi possível atualizar a encomenda."
+          erro: "Não foi possível atualizar a encomenda.",
+          codigo: error.code || "UNKNOWN_ERROR"
         }, 500);
 
       } finally {
