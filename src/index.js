@@ -113,13 +113,16 @@ export default {
     }
 
     const url = new URL(request.url);
-    const path = url.pathname;
 
-    // TESTE DE VERSÃO PUBLICADA
+    // NORMALIZAR CAMINHOS
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    // VERSÃO PUBLICADA
     if (path === "/version") {
       return reply({
-        versao: "YUNEXTPТ-2026-12-30-01",
+        versao: "YUNEXTPТ-2026-12-30-02",
         worker: "yunextpt-apimit-db0d",
+        caminho: path,
         rotas: [
           "/",
           "/version",
@@ -509,8 +512,13 @@ export default {
       }
     }
 
+    // DIAGNÓSTICO DE ROTAS NÃO ENCONTRADAS
     return reply({
-      erro: "Rota não encontrada."
+      erro: "Rota não encontrada.",
+      caminhoRecebido: url.pathname,
+      caminhoNormalizado: path,
+      metodo: request.method,
+      worker: "yunextpt-apimit-db0d"
     }, 404);
   }
 };
