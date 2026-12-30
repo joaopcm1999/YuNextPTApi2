@@ -1,3 +1,4 @@
+
 import { createConnection } from "mysql2/promise";
 
 const headers = {
@@ -45,12 +46,14 @@ function generateOrderCode() {
     .toUpperCase();
 }
 
+// VERIFICAR TURNSTILE COM DIAGNÓSTICO
 async function verifyTurnstile(token, request, env) {
   if (
     typeof token !== "string" ||
     !token ||
     !env.TURNSTILE_SECRET
   ) {
+    console.error("Turnstile: token ou Secret em falta.");
     return false;
   }
 
@@ -74,15 +77,24 @@ async function verifyTurnstile(token, request, env) {
       }
     );
 
-    if (!response.ok) return false;
+    if (!response.ok) {
+      console.error("Turnstile HTTP:", response.status);
+      return false;
+    }
 
     const result = await response.json();
+
+    console.log("Turnstile diagnóstico:", {
+      success: result.success,
+      hostname: result.hostname,
+      errorCodes: result["error-codes"] || []
+    });
 
     return result.success === true &&
       result.hostname === "yunextpt.netlify.app";
 
   } catch (error) {
-    console.error("Erro Turnstile:", error);
+    console.error("Erro Turnstile:", error.message);
     return false;
   }
 }
